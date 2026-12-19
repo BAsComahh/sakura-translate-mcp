@@ -238,6 +238,33 @@ async def test_ini(engine, tmp_path, monkeypatch):
     assert "; Top comment\n" in out_text
 
 
+async def test_ini_preserves_inline_comments(engine, tmp_path, monkeypatch):
+    src = tmp_path / "game.ini"
+    out = tmp_path / "game_zh.ini"
+    content = (
+        "[UI]\r\n"
+        'title = "ようこそ; 桜"  ; タイトル注釈\r\n'
+        "hint = 開ける;閉じる\t# ボタン一覧\r\n"
+        "empty = ; 未使用\r\n"
+    )
+    src.write_bytes(content.encode("utf-8"))
+    chat = AsyncMock(side_effect=["欢迎; 小樱", "打开;关闭", "不应翻译"])
+    monkeypatch.setattr(engine, "_call_chat_completion", chat)
+
+    result = await run(engine, src, out, concurrency=1)
+
+    assert result["total_items"] == 2
+    prompts = [call.args[0][-1]["content"] for call in chat.await_args_list]
+    assert prompts[0].endswith("ようこそ; 桜")
+    assert prompts[1].endswith("開ける;閉じる")
+    assert out.read_bytes().decode("utf-8") == (
+        "[UI]\r\n"
+        'title = "欢迎; 小樱"  ; タイトル注釈\r\n'
+        "hint = 打开;关闭\t# ボタン一覧\r\n"
+        "empty = ; 未使用\r\n"
+    )
+
+
 async def test_properties(engine, tmp_path, monkeypatch):
     src = tmp_path / "messages.properties"
     out = tmp_path / "messages_zh.properties"

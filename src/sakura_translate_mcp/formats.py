@@ -625,6 +625,8 @@ def extract_po_spans(
 
 _INI_SECTION_RE = re.compile(r"^[ \t]*\[([^\[\]\r\n]+)\][ \t]*(?:[;#].*)?$")
 _INI_KV_RE = re.compile(r"^([ \t]*)([^=\r\n;#][^=\r\n]*?)([ \t]*=[ \t]*)(.*)$")
+_INI_QUOTED_VALUE = r'"(?:[^"\\]|\\.)*"'
+_INI_VALUE_PART_RE = re.compile(rf"{_INI_QUOTED_VALUE}|(?P<comment>[ \t]+[;#])")
 
 
 def _encode_ini_unquoted(text: str) -> str:
@@ -673,17 +675,19 @@ def extract_ini_spans(
 
         val_rel_start = kv_match.start(4)
         raw_val = kv_match.group(4)
+        if raw_val.startswith((";", "#")) and kv_match.group(3).endswith((" ", "\t")):
+            continue
+        # A whitespace-delimited comment is structural only outside quoted text.
+        for part in _INI_VALUE_PART_RE.finditer(raw_val):
+            if part["comment"]:
+                raw_val = raw_val[:part.start()]
+                break
         trimmed = raw_val.rstrip(" \t")
         if not trimmed:
             continue
         val_rel_end = val_rel_start + len(trimmed)
 
-        if (
-            len(trimmed) >= 2
-            and trimmed.startswith('"')
-            and trimmed.endswith('"')
-            and re.search(r'(?<!\\)"', trimmed[1:-1]) is None
-        ):
+        if re.fullmatch(_INI_QUOTED_VALUE, trimmed):
             inner = trimmed[1:-1].replace('\\"', '"')
             if not inner.strip():
                 continue

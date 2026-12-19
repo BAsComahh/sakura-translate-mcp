@@ -27,14 +27,14 @@ Antigravity / Claude Code / Cursor
 
 ## 快速开始
 
-需要 Python 3.12 及以上版本和 uv。在本地源码目录执行以下命令，将可执行文件加入 PATH，然后选择以下**一种**配置方式。
+需要 Python 3.12 及以上版本和 uv。可直接从 GitHub 安装（或在本地源码目录用 `uv tool install .`），将可执行文件加入 PATH，然后选择以下**一种**配置方式。
 
 ```sh
-uv tool install .
+uv tool install git+https://github.com/BAsComahh/sakura-translate-mcp
 sakura-translate-mcp --help
 ```
 
-从源码临时运行可用 `uvx --from . sakura-translate-mcp doctor`。开发时用 `uv sync --extra dev` 安装依赖，命令前加 `uv run`。
+免安装临时运行可用 `uvx --from git+https://github.com/BAsComahh/sakura-translate-mcp sakura-translate-mcp doctor`。开发时用 `uv sync --extra dev` 安装依赖，命令前加 `uv run`。
 
 ### A · 外部 OpenAI 兼容服务
 

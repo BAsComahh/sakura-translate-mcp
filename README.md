@@ -27,14 +27,14 @@ Antigravity / Claude Code / Cursor
 
 ## Quickstart
 
-Use Python 3.12+ and uv. From a local checkout, install the command on your PATH and choose **one** setup below.
+Use Python 3.12+ and uv. Install directly from GitHub (or from a local checkout with `uv tool install .`) and choose **one** setup below.
 
 ```sh
-uv tool install .
+uv tool install git+https://github.com/BAsComahh/sakura-translate-mcp
 sakura-translate-mcp --help
 ```
 
-For a temporary run from source use `uvx --from . sakura-translate-mcp doctor`. For development use `uv sync --extra dev` and prefix commands with `uv run`.
+For a temporary run without installing use `uvx --from git+https://github.com/BAsComahh/sakura-translate-mcp sakura-translate-mcp doctor`. For development use `uv sync --extra dev` and prefix commands with `uv run`.
 
 ### A · External OpenAI-compatible backend
 

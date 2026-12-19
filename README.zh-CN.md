@@ -155,7 +155,7 @@ TOML 中的相对路径以配置目录为基准。环境变量和工具参数中
 - **提示词。** [Sakura v2](https://huggingface.co/SakuraLLM/Sakura-14B-Qwen3-v2.0beta1-GGUF) 用原文与译文交替提供上下文，省略系统提示词。[Sakura v1](https://huggingface.co/SakuraLLM/Sakura-14B-Qwen2.5-v1.0-GGUF) 加入官方系统提示词。两者都将命中词条格式化为 `src->dst #info`。`generic` 用 XML 分隔输入，适用于 Qwen3、Gemma、Hunyuan-MT 等聊天模型。
 - **批处理。** `parallel` 并发处理独立文本。`packed` 合并连续单行（默认 8 行），对齐或校验失败时回退到逐行翻译。`auto_context_window` 最多提供前八组原译文，有上下文依赖的任务按顺序执行。
 - **保护。** 可选 `auto`、`rpgmaker`、`printf`、`braces`、`richtext`、`none`，并通过 `custom_placeholder_patterns` 添加正则表达式。控制符损坏时以 `⟦P0⟧` 等标记重试。检测内容包括控制符缺失或错序、空译文、行数、重复、残留假名和长度。请复核 `repaired` 与 `needs_review` 两类结果。
-- **文件。** 使用带或不带 BOM 的 UTF-8。JSON/YAML 用 `json_keys` 和 `exclude_keys` 筛选字符串，CSV/TSV 用 `source_column` 和 `target_column` 选择列。TXT 按行、SRT 按字幕块处理。JSON/YAML 会重新序列化，排版可能改变，YAML 注释会丢失。请先展开 YAML 别名。
+- **文件。** 使用带或不带 BOM 的 UTF-8。支持 `.json`、`.yaml`/`.yml`、`.csv`/`.tsv`、`.txt`、字幕（`.srt`、`.ass`/`.ssa`、`.vtt`）、Markdown（`.md`/`.markdown`）及本地化资源文件（`.po`、`.ini`、`.properties`、`.strings`）。可用 `json_keys` 和 `exclude_keys` 筛选键名或 INI 分节，用 `source_column` 和 `target_column` 选择 CSV/TSV 列。字幕、Markdown、`.po`、`.ini`、`.properties` 与 `.strings` 采用无损区间回写，保留原有注释、代码块、链接目标、排版与时间轴；JSON/YAML 会重新序列化，排版可能改变且 YAML 注释会丢失，请先展开 YAML 别名。
 - **续译。** 中断后使用相同设置再次调用即可复用通过校验的结果。`force_retranslate` 可跳过缓存读取。覆盖已有文件需设置 `overwrite=true`。校验失败的条目在输出文件中保留原文，可通过 `translate_job_status` 查看候选译文。参见[代理操作指南](docs/AGENT_WORKFLOW.md)。
 
 ## 参考性能

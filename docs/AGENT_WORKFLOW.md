@@ -20,7 +20,7 @@ Call `translate_health` and then `translate_server_start`, each with `{"params":
 
 ## 4. Preview the selection
 
-Call `translate_file` before any full run. Compare `total_items`, `total_characters` and `sample_keys` against the extraction map. For CSV/TSV, choose `source_column` and a separate `target_column`. For custom formats, inspect the extracted batch locally.
+Call `translate_file` before any full run. It natively supports `.json`, `.yaml`/`.yml`, `.csv`/`.tsv`, `.txt`, `.srt`, `.ass`/`.ssa`, `.vtt`, `.md`/`.markdown`, `.po`, `.ini`, `.properties`, and `.strings`. Compare `total_items`, `total_characters` and `sample_keys` against the extraction map. For CSV/TSV, choose `source_column` and a separate `target_column`. For `.json`/`.yaml`/`.ini`/`.properties`/`.strings`/`.po`, use `json_keys` and `exclude_keys` to skip non-translatable keys or sections. For custom binary/proprietary formats, inspect the extracted batch locally.
 
 ```json
 {"params":{"input_path":"work/dialogue.json","output_path":"work/dialogue.zh.json","json_keys":["text","speaker"],"exclude_keys":["scripts","id"],"glossary_path":"work/terms.json","dry_run":true}}

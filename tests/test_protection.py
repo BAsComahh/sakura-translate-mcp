@@ -17,9 +17,12 @@ from sakura_translate_mcp.protection import (
     ("profile", "codes"),
     [
         ("rpgmaker", r"\N[1] \C[1] \! \{ \} \c[add8e6] \n \t \V[12] \G"),
-        ("printf", "%s %03d %% %1$s %.2f"),
+        ("printf", "%s %03d %% %1$s %.2f %@ %1$@"),
         ("braces", "{0} {player} {{name}} {hp:d}"),
-        ("richtext", "<color=#ff4444> </color> <br/> [b] [/b]"),
+        (
+            "richtext",
+            r"<color=#ff4444> </color> <c.yellow> <00:01:02.345> {\an8} {\pos(10,20)} <br/> [b] [/b]",
+        ),
     ],
 )
 def test_profiles(profile, codes):

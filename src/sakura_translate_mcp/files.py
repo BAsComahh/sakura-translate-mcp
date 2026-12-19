@@ -1,4 +1,4 @@
-"""Generic structured file translator (.json, .csv, .tsv, .yaml, .txt, .srt) with resume."""
+"""Generic structured file translator with resume cache and lossless span formats."""
 
 from __future__ import annotations
 
@@ -17,6 +17,18 @@ import yaml
 
 from sakura_translate_mcp.cache import TranslationStore
 from sakura_translate_mcp.client import TranslationEngine
+from sakura_translate_mcp.formats import (
+    SpanUnit,
+    apply_span_replacements,
+    extract_ass_spans,
+    extract_ini_spans,
+    extract_markdown_spans,
+    extract_po_spans,
+    extract_properties_spans,
+    extract_strings_spans,
+    extract_vtt_spans,
+    format_placeholder_patterns,
+)
 from sakura_translate_mcp.glossary import GlossaryEntry
 from sakura_translate_mcp.prompts import ContextPair, PromptProfile
 from sakura_translate_mcp.protection import PlaceholderProfile
@@ -127,6 +139,9 @@ def _set_nested(root: Any, path_parts: list[str | int], value: str) -> None:
     cur[path_parts[-1]] = value
 
 
+_SPAN_FORMATS = {"ass", "vtt", "markdown", "po", "ini", "properties", "strings"}
+
+
 def detect_file_format(path: Path) -> str:
     ext = path.suffix.lower()
     if ext == ".json":
@@ -139,10 +154,26 @@ def detect_file_format(path: Path) -> str:
         return "yaml"
     if ext == ".srt":
         return "srt"
+    if ext in {".ass", ".ssa"}:
+        return "ass"
+    if ext == ".vtt":
+        return "vtt"
+    if ext in {".md", ".markdown"}:
+        return "markdown"
+    if ext == ".po":
+        return "po"
+    if ext == ".ini":
+        return "ini"
+    if ext == ".properties":
+        return "properties"
+    if ext == ".strings":
+        return "strings"
     if ext == ".txt":
         return "txt"
     raise ValueError(
-        f"Unsupported file extension '{ext}'. Supported: .json, .csv, .tsv, .yaml, .yml, .txt, .srt"
+        f"Unsupported file extension '{ext}'. Supported: "
+        ".json, .csv, .tsv, .yaml, .yml, .txt, .srt, .ass, .ssa, .vtt, "
+        ".md, .markdown, .po, .ini, .properties, .strings"
     )
 
 
@@ -296,6 +327,36 @@ async def translate_structured_file(
         for idx, match in enumerate(_SRT_BODY.finditer(raw_text)):
             units.append(ExtractedUnit(idx, f"cue:{idx + 1}", match["body"], match.span("body")))
 
+    elif file_format in _SPAN_FORMATS:
+        if file_format == "ass":
+            span_units = extract_ass_spans(raw_text)
+        elif file_format == "vtt":
+            span_units = extract_vtt_spans(raw_text, newline=newline)
+        elif file_format == "markdown":
+            span_units = extract_markdown_spans(raw_text)
+        elif file_format == "po":
+            span_units = extract_po_spans(
+                raw_text, newline=newline, include_keys=include_set, exclude_keys=exclude_set
+            )
+        elif file_format == "ini":
+            span_units = extract_ini_spans(
+                raw_text, include_keys=include_set, exclude_keys=exclude_set
+            )
+        elif file_format == "properties":
+            span_units = extract_properties_spans(
+                raw_text, include_keys=include_set, exclude_keys=exclude_set
+            )
+        elif file_format == "strings":
+            span_units = extract_strings_spans(
+                raw_text, include_keys=include_set, exclude_keys=exclude_set
+            )
+        else:  # pragma: no cover
+            span_units = []
+        for idx, span_unit in enumerate(span_units):
+            units.append(
+                ExtractedUnit(index=idx, key=span_unit.key, text=span_unit.text, locator=span_unit)
+            )
+
     total_chars = sum(len(u.text) for u in units)
     effective_job_id = job_id or make_default_job_id(resolved_in, resolved_out)
 
@@ -328,7 +389,11 @@ async def translate_structured_file(
         cached_count = 0
         flagged_count = 0
         translated_by_locator: dict[Any, str] = {}
+        span_replacements: list[tuple[int, int, str]] = []
         flagged_preview: list[dict[str, Any]] = []
+        effective_patterns = format_placeholder_patterns(
+            file_format, placeholder_profile, custom_placeholder_patterns
+        )
 
         context: list[ContextPair] = []
         step = max(1, checkpoint_size)
@@ -342,7 +407,7 @@ async def translate_structured_file(
                 target_lang=target_lang,
                 style_note=style_note,
                 placeholder_profile=placeholder_profile,
-                custom_placeholder_patterns=custom_placeholder_patterns,
+                custom_placeholder_patterns=effective_patterns,
                 prompt_profile=prompt_profile,
                 mode=mode,
                 pack_size=pack_size,
@@ -394,6 +459,12 @@ async def translate_structured_file(
                     container[unit.locator] = value
                 elif file_format == "srt":
                     translated_by_locator[unit.locator] = value
+                elif file_format in _SPAN_FORMATS:
+                    if res["status"] != "needs_review":
+                        assert isinstance(unit.locator, SpanUnit)
+                        span_replacements.append(
+                            (unit.locator.start, unit.locator.end, unit.locator.encode(value))
+                        )
 
                 job_item_records.append(
                     {
@@ -445,6 +516,8 @@ async def translate_structured_file(
                 pieces.extend((raw_text[cursor:start], body))
                 cursor = end
             output_text = "".join(pieces) + raw_text[cursor:]
+        elif file_format in _SPAN_FORMATS:
+            output_text = apply_span_replacements(raw_text, span_replacements)
         else:  # pragma: no cover
             raise ValueError(f"Unhandled format {file_format}")
 

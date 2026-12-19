@@ -28,14 +28,16 @@ _PROFILE_PATTERNS: dict[str, list[str]] = {
     ],
     "printf": [
         r"%%",
-        r"%(?:\d+\$)?[+#0 -]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[hlLqjzt]*[sdifouxXeEgGcp]",
+        r"%(?:\d+\$)?[+#0 -]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[hlLqjzt]*[sdifouxXeEgGcp@]",
     ],
     "braces": [
         r"\{\{[^{}\r\n]+\}\}",  # {{player_name}}
         r"\{[A-Za-z0-9_.:,-]+\}",  # {0}, {name}, {hp:d}
     ],
     "richtext": [
-        r"</?[A-Za-z][A-Za-z0-9_-]*(?:[\s=][^<>\r\n]*)?/?>",  # <color=#fff>, <br/>, </span>
+        r"</?[A-Za-z][A-Za-z0-9_.-]*(?:[\s=][^<>\r\n]*)?/?>",  # <color=#fff>, <c.yellow>, <br/>, </span>
+        r"<\d{2}:\d{2}(?::\d{2})?\.\d{3}>",  # WebVTT inline cue timestamps <00:01:02.345>
+        r"\{\\[^}\r\n]+\}",  # ASS/SSA override tag blocks {\an8}, {\pos(320,240)}
         r"\[/?(?:b|i|u|s|color|size|ruby|font|shake|wave|wait|speed|img|center|left|right)(?:=[^\]\r\n]*)?\]",
     ],
     "escapes": [

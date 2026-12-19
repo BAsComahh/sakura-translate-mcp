@@ -338,7 +338,10 @@ class TranslateFileInput(BaseModel):
     input_path: str = Field(
         ...,
         min_length=1,
-        description="Absolute path to input file (.json, .csv, .tsv, .yaml, .yml, .txt, .srt)",
+        description=(
+            "Absolute path to input file (.json, .csv, .tsv, .yaml, .yml, .txt, "
+            ".srt, .ass, .ssa, .vtt, .md, .markdown, .po, .ini, .properties, .strings)"
+        ),
     )
     output_path: str | None = Field(
         default=None,
@@ -358,11 +361,17 @@ class TranslateFileInput(BaseModel):
     )
     json_keys: list[str] | None = Field(
         default=None,
-        description="Optional whitelist of JSON/YAML keys to translate (default: all non-empty string leaves)",
+        description=(
+            "Optional whitelist of keys to translate for JSON/YAML/INI/properties/strings/PO "
+            "(default: all non-empty translatable entries)"
+        ),
     )
     exclude_keys: list[str] | None = Field(
         default=None,
-        description="Optional blacklist of JSON/YAML keys to skip (e.g. ['id', 'key', 'audio_file'])",
+        description=(
+            "Optional blacklist of keys (or INI sections) to skip "
+            "(e.g. ['id', 'key', 'audio_file'])"
+        ),
     )
     glossary_path: str | None = Field(
         default=None,
@@ -633,10 +642,13 @@ async def translate_batch(params: TranslateBatchInput, ctx: Context) -> str:
     ),
 )
 async def translate_file(params: TranslateFileInput, ctx: Context) -> str:
-    """Translate a generic structured file (.json, .csv, .tsv, .yaml, .txt, .srt) with SQLite resume.
+    """Translate a structured text, subtitle, Markdown, or localization file with SQLite resume.
 
-    Protects the source file by refusing in-place overwrites unless `overwrite=true`.
-    Checkpoints progress in the SQLite cache. Failed validation keeps the source in the output. Use `dry_run=true` to estimate item/character counts first.
+    Supports .json, .csv, .tsv, .yaml/.yml, .txt, .srt, .ass/.ssa, .vtt, .md/.markdown,
+    .po, .ini, .properties, and .strings. Protects the source file by refusing in-place
+    overwrites unless `overwrite=true`. Checkpoints progress in the SQLite cache.
+    Failed validation keeps the source in the output. Use `dry_run=true` to estimate
+    item/character counts first.
     """
     state = _get_state(ctx)
     try:

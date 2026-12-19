@@ -1,0 +1,35 @@
+# Python & uv
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+*.egg-info/
+
+# Local runtime state, caches, logs, and machine-specific config
+.cache/
+logs/
+*.db
+*.db-wal
+*.db-shm
+sakura-translate-mcp.toml
+
+# Models & game assets (never commit weights or game scripts)
+models/
+*.gguf
+*.bin
+*.rvdata2
+*.rgss3a
+glossary.local.json
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.gguf.part

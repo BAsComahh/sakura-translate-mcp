@@ -1,0 +1,53 @@
+# Relative file paths resolve from this file's directory.
+# Copy to `sakura-translate-mcp.toml` (gitignored) or set `SAKURA_TRANSLATE_CONFIG=/path/to/config.toml`.
+# Environment variables `SAKURA_TRANSLATE_*` always override values in this file.
+
+[backend]
+# Option A: External OpenAI-compatible server (Ollama, LM Studio, vLLM, or an existing llama-server).
+# Uncomment `base_url` to disable managed llama-server launching and talk directly to your endpoint:
+# base_url = "http://127.0.0.1:11434/v1"
+# Replace model_alias below with the server model ID and choose the matching prompt profile.
+# Set SAKURA_TRANSLATE_API_KEY in the environment for Bearer authentication.
+
+# Option B: Managed llama-server mode (default when `base_url` is unset).
+# The MCP server will auto-start llama-server on demand and shut it down after `idle_timeout_seconds`
+# (or when the agent calls `translate_server_stop`) to release GPU VRAM.
+llama_server_path = "llama-server"   # Binary name on PATH or full path to llama-server(.exe)
+model_path = "./models/sakura-14b-qwen3-v2.0beta1-q6k.gguf"
+model_alias = "Sakura-14B-Qwen3-v2.0beta1-Q6_K"
+host = "127.0.0.1"
+port = 8082
+
+# Optional GPU device selector passed to `--device` (e.g. "ROCm1", "CUDA0", "Vulkan0").
+# Leave empty to let llama-server pick the default GPU automatically.
+device = ""
+
+ctx_size = 8192
+parallel_slots = 4
+threads = 8
+batch_size = 2048
+ubatch_size = 512
+kv_cache_type = "q8_0"
+disable_reasoning = true
+auto_start = true
+idle_timeout_seconds = 600
+startup_timeout_seconds = 120
+request_timeout_seconds = 180
+
+# Extra CLI flags appended verbatim to llama-server if needed (e.g. ["--no-mmap"])
+extra_args = []
+
+# Ports checked for potential VRAM conflict before starting managed llama-server
+conflict_check_ports = [8080]
+
+[translation]
+# Default prompt profile: "sakura_v2" | "sakura_v1" | "generic"
+default_prompt_profile = "sakura_v2"
+# Default source/target language codes
+default_source_lang = "ja"
+default_target_lang = "zh-CN"
+
+[storage]
+# SQLite WAL translation cache & job status directory
+cache_dir = "./.cache"
+log_dir = "./logs"

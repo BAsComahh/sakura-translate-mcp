@@ -1,0 +1,81 @@
+[project]
+name = "sakura-translate-mcp"
+version = "0.1.0"
+description = "Local LLM game & document translation MCP server (stdio) with native SakuraLLM v1/v2 support, managed llama.cpp VRAM lifecycle, deterministic placeholder protection, and SQLite resume cache."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+authors = [{ name = "BAsComahh" }]
+keywords = [
+    "mcp",
+    "model-context-protocol",
+    "translation",
+    "sakurallm",
+    "llama-cpp",
+    "game-localization",
+    "rpgmaker",
+    "galgame",
+    "ollama",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Internationalization",
+]
+dependencies = [
+    "mcp>=2.0.0,<3.0.0",
+    "httpx>=0.28.0",
+    "pydantic>=2.10.0",
+    "pyyaml>=6.0.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.25.0",
+    "ruff>=0.8.0",
+]
+
+[project.scripts]
+sakura-translate-mcp = "sakura_translate_mcp.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/BAsComahh/sakura-translate-mcp"
+Repository = "https://github.com/BAsComahh/sakura-translate-mcp"
+Issues = "https://github.com/BAsComahh/sakura-translate-mcp/issues"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sakura_translate_mcp"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/sakura_translate_mcp/*.py",
+    "/tests/*.py",
+    "/docs/*.md",
+    "/README*.md",
+    "/sakura-translate-mcp.example.toml",
+    "/LICENSE",
+    "/pyproject.toml",
+    "/uv.lock",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B", "UP"]
+ignore = ["E501"]

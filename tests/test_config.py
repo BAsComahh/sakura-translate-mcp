@@ -1,0 +1,110 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from sakura_translate_mcp.cli import main
+from sakura_translate_mcp.config import CONFIG_NAME, ServerConfig, load_config
+
+
+def test_defaults(tmp_path, monkeypatch):
+    binary = tmp_path / "llama-server"
+    monkeypatch.setattr("shutil.which", lambda name: str(binary))
+    c = load_config()
+    assert c.managed_mode and c.config_file is None
+    assert c.llama_server_path == binary
+    assert c.openai_base_url == "http://127.0.0.1:8082/v1"
+    assert c.cache_db_path == tmp_path / ".cache/cache.db"
+    assert not c.device and c.default_prompt_profile == "sakura_v2"
+
+
+def test_priority(tmp_path, monkeypatch):
+    home = Path.home() / ".config/sakura-translate-mcp/config.toml"
+    home.parent.mkdir(parents=True)
+    home.write_text('[backend]\nport=8181\nmodel_path="./test.gguf"\n', encoding="utf-8-sig")
+    assert load_config().model_path == home.parent / "test.gguf"
+    Path(CONFIG_NAME).write_text("[backend]\nport=8282")
+    assert load_config().port == 8282
+    monkeypatch.setenv("SAKURA_TRANSLATE_CONFIG", str(home))
+    assert load_config().port == 8181
+    monkeypatch.setenv("TRANSLATE_MCP_PORT", "9999")
+    assert load_config().port == 9999
+    monkeypatch.setenv("SAKURA_TRANSLATE_PORT", "8888")
+    monkeypatch.setenv("TRANSLATE_MCP_PARALLEL", "5")
+    monkeypatch.setenv("SAKURA_TRANSLATE_EXTRA_ARGS", '["--no-mmap","--foo"]')
+    monkeypatch.setenv("SAKURA_TRANSLATE_CONFLICT_CHECK_PORTS", "123,456")
+    monkeypatch.setenv("SAKURA_TRANSLATE_AUTO_START", "off")
+    monkeypatch.setenv("SAKURA_TRANSLATE_PROMPT_PROFILE", "sakura_v1")
+    c = load_config()
+    assert (c.port, c.parallel_slots, c.auto_start, c.default_prompt_profile) == (
+        8888,
+        5,
+        False,
+        "sakura_v1",
+    )
+    assert c.extra_args == ["--no-mmap", "--foo"] and c.conflict_check_ports == [123, 456]
+
+
+def test_external(monkeypatch):
+    monkeypatch.setenv("SAKURA_TRANSLATE_BASE_URL", "http://localhost:11434/v1/")
+    monkeypatch.setenv("SAKURA_TRANSLATE_API_KEY", "private")
+    c = load_config()
+    assert not c.managed_mode and c.openai_base_url == "http://localhost:11434/v1"
+    assert c.headers == {"Authorization": "Bearer private"}
+    assert "private" not in repr(c) and "private" not in c.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"port": 0},
+        {"parallel_slots": 0},
+        {"default_prompt_profile": "wrong"},
+        {"base_url": "https://key@localhost"},
+    ],
+)
+def test_invalid(options):
+    with pytest.raises(ValueError):
+        ServerConfig(**options)
+
+
+def test_explicit_config_missing(monkeypatch):
+    monkeypatch.setenv("SAKURA_TRANSLATE_CONFIG", "missing.toml")
+    with pytest.raises(FileNotFoundError):
+        load_config()
+
+
+@pytest.mark.parametrize("mode", ["managed", "external"])
+def test_init(mode, capsys, tmp_path):
+    path = tmp_path / "folder/custom.toml"
+    args = ["init", "--mode", mode, "--output", str(path)]
+    main(args)
+    output = capsys.readouterr().out
+    snippet = json.loads(output[output.index("{") :])
+    assert snippet["mcpServers"]["sakura_translate_mcp"]["env"]["SAKURA_TRANSLATE_CONFIG"] == str(
+        path
+    )
+    c = load_config(path)
+    assert c.managed_mode == (mode == "managed") and c.cache_dir == path.parent / ".cache"
+    with pytest.raises(SystemExit, match="1"):
+        main(args)
+    main([*args, "--force"])
+
+
+def test_help_doctor(capsys, monkeypatch):
+    with pytest.raises(SystemExit, match="0"):
+        main(["--help"])
+    assert "download" in capsys.readouterr().out
+
+    async def fake(self):
+        return {"healthy": False}
+
+    monkeypatch.setattr("sakura_translate_mcp.cli.LlamaServerManager.probe_health", fake)
+    main(["doctor", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["backend"] == "managed" and report["client_config"] and report["python"]
+
+
+def test_example():
+    path = Path(__file__).resolve().parents[1] / "sakura-translate-mcp.example.toml"
+    assert load_config(path).model_alias == ServerConfig().model_alias

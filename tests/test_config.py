@@ -108,3 +108,72 @@ def test_help_doctor(capsys, monkeypatch):
 def test_example():
     path = Path(__file__).resolve().parents[1] / "sakura-translate-mcp.example.toml"
     assert load_config(path).model_alias == ServerConfig().model_alias
+
+
+def test_model_profiles(tmp_path, monkeypatch):
+    cfg_path = tmp_path / "multi.toml"
+    cfg_path.write_text(
+        """
+default_model = "sakura"
+
+[backend]
+port = 8082
+ctx_size = 8192
+
+[models.sakura]
+description = "Japanese game translation"
+model_path = "./sakura.gguf"
+default_prompt_profile = "sakura_v2"
+default_source_lang = "ja"
+
+[models.qwen_en]
+description = "English modpack translation"
+model_path = "./qwen27b.gguf"
+model_alias = "Qwen-27B"
+ctx_size = 16384
+default_prompt_profile = "generic"
+default_source_lang = "en"
+default_target_lang = "zh-CN"
+
+[models.remote]
+base_url = "http://127.0.0.1:11434/v1"
+model_alias = "hunyuan-mt"
+api_key_env = "REMOTE_TRANS_KEY"
+default_prompt_profile = "generic"
+default_source_lang = "en"
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("REMOTE_TRANS_KEY", "secret-token")
+    c = load_config(cfg_path)
+    assert c.active_model == "sakura"
+    assert c.default_prompt_profile == "sakura_v2"
+    assert c.default_source_lang == "ja"
+    assert c.model_path == (tmp_path / "sakura.gguf").resolve()
+    assert c.model_alias == "sakura"
+
+    qwen = c.with_model_profile("qwen_en")
+    assert qwen.active_model == "qwen_en"
+    assert qwen.model_alias == "Qwen-27B"
+    assert qwen.ctx_size == 16384
+    assert qwen.default_prompt_profile == "generic"
+    assert qwen.default_source_lang == "en"
+    assert qwen.managed_mode is True
+
+    remote = c.with_model_profile("remote")
+    assert remote.managed_mode is False
+    assert remote.openai_base_url == "http://127.0.0.1:11434/v1"
+    assert remote.headers == {"Authorization": "Bearer secret-token"}
+
+    back_to_local = remote.with_model_profile("sakura")
+    assert back_to_local.managed_mode is True
+    assert back_to_local.headers == {}
+
+    listed = c.available_models()
+    assert [m["name"] for m in listed] == ["sakura", "qwen_en", "remote"]
+    assert listed[0]["active"] is True and listed[0]["is_default"] is True
+    assert listed[1]["active"] is False and listed[1]["managed_mode"] is True
+    assert listed[2]["managed_mode"] is False
+
+    with pytest.raises(ValueError, match="Unknown model profile"):
+        c.with_model_profile("missing")

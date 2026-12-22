@@ -51,3 +51,25 @@ default_target_lang = "zh-CN"
 # SQLite WAL translation cache & job status directory
 cache_dir = "./.cache"
 log_dir = "./logs"
+
+# Optional: define named model profiles so an outer agent can switch models per call
+# (e.g. model="sakura" for Japanese games, model="qwen27b" for English modpacks/docs).
+# When omitted, the single backend/translation configuration above is used.
+#
+# default_model = "sakura"
+#
+# [models.sakura]
+# description = "Japanese to Simplified Chinese game/light-novel translation"
+# model_path = "./models/sakura-14b-qwen3-v2.0beta1-q6k.gguf"
+# model_alias = "Sakura-14B-Qwen3-v2.0beta1-Q6_K"
+# default_prompt_profile = "sakura_v2"
+# default_source_lang = "ja"
+# default_target_lang = "zh-CN"
+#
+# [models.qwen27b]
+# description = "General-purpose multilingual / English to Chinese translation"
+# model_path = "./models/Qwen3.8-27B-IQ4_XS.gguf"
+# model_alias = "Qwen3.8-27B-IQ4_XS"
+# default_prompt_profile = "generic"
+# default_source_lang = "en"
+# default_target_lang = "zh-CN"

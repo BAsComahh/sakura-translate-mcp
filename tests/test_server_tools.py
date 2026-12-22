@@ -19,6 +19,7 @@ async def test_registration():
     assert s.mcp.name == "sakura_translate_mcp"
     tools = {t.name.removeprefix("translate_"): t for t in await s.mcp.list_tools()}
     assert set(tools) == {
+        "list_models",
         "health",
         "server_start",
         "server_stop",
@@ -31,7 +32,9 @@ async def test_registration():
         "glossary_delete",
     }
     for name, t in tools.items():
-        assert t.annotations.read_only_hint == (name in {"health", "glossary_get", "job_status"})
+        assert t.annotations.read_only_hint == (
+            name in {"list_models", "health", "glossary_get", "job_status"}
+        )
         assert t.annotations.destructive_hint == (
             name in {"file", "glossary_delete", "glossary_upsert"}
         )
@@ -43,6 +46,8 @@ async def test_registration():
 
 
 async def test_tool_calls(ctx):
+    models = json.loads(await s.translate_list_models(s.ListModelsInput(), ctx))
+    assert models["count"] == 1 and models["models"][0]["active"] is True
     assert (
         await s.translate_text(s.TranslateTextInput(text="?", response_format="markdown"), ctx)
     ).startswith("# Translation")
@@ -114,5 +119,5 @@ async def test_stdio(tmp_path):
             proc.kill()
             await proc.wait()
     assert results[1]["serverInfo"]["name"] == "sakura_translate_mcp"
-    assert len(results[2]["tools"]) == 10
+    assert len(results[2]["tools"]) == 11
     assert json.loads(results[3]["content"][0]["text"])["translated"] == "?"

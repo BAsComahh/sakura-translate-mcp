@@ -72,10 +72,38 @@ class TranslationEngine:
         lifecycle: LlamaServerManager,
         store: TranslationStore,
     ) -> None:
+        self._base_config = config
         self.config = config
         self.lifecycle = lifecycle
         self.store = store
         self._http: httpx.AsyncClient | None = None
+        self._switch_lock = asyncio.Lock()
+
+    async def select_model(self, model_name: str | None) -> bool:
+        """Switch the active model profile if `model_name` is provided and differs."""
+        if model_name is None:
+            return False
+        async with self._switch_lock:
+            if model_name == self.config.active_model:
+                return False
+            if not self._base_config.models and model_name == "default":
+                return False
+            target = self._base_config.with_model_profile(model_name)
+            changed = await self.lifecycle.switch_config(target)
+            old_http_key = (
+                self.config.openai_base_url,
+                self.config.headers,
+                self.config.parallel_slots,
+            )
+            self.config = target
+            new_http_key = (
+                target.openai_base_url,
+                target.headers,
+                target.parallel_slots,
+            )
+            if old_http_key != new_http_key:
+                await self.close()
+            return changed
 
     async def _get_http(self) -> httpx.AsyncClient:
         if self._http is None or self._http.is_closed:

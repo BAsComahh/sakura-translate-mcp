@@ -201,6 +201,8 @@ class LlamaServerManager:
         c = self.config
         result: dict[str, Any] = {
             "managed_mode": c.managed_mode,
+            "active_model": c.active_model,
+            "available_models": [m["name"] for m in c.available_models()],
             "managed_process_running": self.is_managed_running,
             "managed_pid": self.managed_pid,
             "base_url": c.base_url,
@@ -382,6 +384,47 @@ class LlamaServerManager:
         if not self.config.auto_start:
             raise ServerLifecycleError("Auto-start disabled. Call translate_server_start first.")
         await self.start()
+
+    @staticmethod
+    def _backend_signature(c: ServerConfig) -> tuple[Any, ...]:
+        return (
+            c.managed_mode,
+            c.external_base_url,
+            c.api_key,
+            str(c.model_path) if c.managed_mode else None,
+            c.model_alias,
+            c.host,
+            c.port,
+            c.device,
+            c.ctx_size,
+            c.parallel_slots,
+            c.threads,
+            c.batch_size,
+            c.ubatch_size,
+            c.kv_cache_type,
+            c.disable_reasoning,
+            tuple(c.extra_args),
+        )
+
+    async def switch_config(self, new_config: ServerConfig) -> bool:
+        """Switch to a new model/backend config, stopping any old managed server if changed.
+
+        Returns True when the underlying server backend changed (and the old managed
+        subprocess was stopped if running).
+        """
+        async with self._lock:
+            changed = self._backend_signature(self.config) != self._backend_signature(new_config)
+            if changed and self.is_managed_running:
+                logger.info(
+                    "Stopping managed server %r before switching to %r.",
+                    self.config.active_model or self.config.model_alias,
+                    new_config.active_model or new_config.model_alias,
+                )
+                await self._terminate_locked()
+            self.config = new_config
+            if new_config.managed_mode and new_config.idle_timeout_seconds > 0:
+                self.start_watchdog()
+            return changed
 
     async def stop(self) -> dict[str, Any]:
         async with self._lock:

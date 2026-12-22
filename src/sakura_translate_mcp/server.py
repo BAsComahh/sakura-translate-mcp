@@ -157,6 +157,21 @@ def _render_output(payload: dict[str, Any], fmt: ResponseFormat, title: str) -> 
 # ---------------------------------------------------------------------------
 
 
+async def _select_model(state: AppState, model: str | None) -> None:
+    if model is not None:
+        await state.engine.select_model(model)
+        state.config = state.engine.config
+
+
+class ListModelsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    response_format: ResponseFormat = Field(
+        default=ResponseFormat.JSON,
+        description="Output format: 'json' (default) or 'markdown'",
+    )
+
+
 class HealthInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -169,6 +184,10 @@ class HealthInput(BaseModel):
 class ServerStartInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    model: str | None = Field(
+        default=None,
+        description="Optional named model profile from [models.<name>] to activate before starting",
+    )
     ignore_vram_conflict: bool = Field(
         default=False,
         description=(
@@ -195,6 +214,10 @@ class TranslateTextInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: str = Field(..., description="Source text to translate")
+    model: str | None = Field(
+        default=None,
+        description="Optional named model profile from [models.<name>] to switch to before translating",
+    )
     source_lang: str | None = Field(
         default=None, description="Override the configured source language"
     )
@@ -276,6 +299,10 @@ class TranslateBatchInput(BaseModel):
         min_length=1,
         max_length=200,
         description="List of items to translate (1-200 items per call)",
+    )
+    model: str | None = Field(
+        default=None,
+        description="Optional named model profile from [models.<name>] to switch to before translating",
     )
     source_lang: str | None = Field(default=None, description="Source language code")
     target_lang: str | None = Field(default=None, description="Target language code")
@@ -377,6 +404,10 @@ class TranslateFileInput(BaseModel):
         default=None,
         description="Optional path to glossary.json",
     )
+    model: str | None = Field(
+        default=None,
+        description="Optional named model profile from [models.<name>] to switch to before translating",
+    )
     source_lang: str | None = Field(default=None)
     target_lang: str | None = Field(default=None)
     style_note: str | None = Field(default=None, max_length=400)
@@ -465,6 +496,36 @@ class GlossaryDeleteInput(BaseModel):
 
 
 @mcp.tool(
+    name="translate_list_models",
+    annotations=ToolAnnotations(
+        title="List Configured Translation Model Profiles",
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    ),
+)
+async def translate_list_models(params: ListModelsInput, ctx: Context) -> str:
+    """List available named model profiles configured under `[models.<name>]`.
+
+    Shows which profile is currently active, its prompt profile, default language pair,
+    and whether it uses managed llama-server or an external OpenAI-compatible endpoint.
+    """
+    state = _get_state(ctx)
+    try:
+        models = state.config.available_models()
+        payload = {
+            "active_model": state.config.active_model or "default",
+            "default_model": state.config.default_model or "default",
+            "count": len(models),
+            "models": models,
+        }
+        return _render_output(payload, params.response_format, "Configured Translation Models")
+    except Exception as exc:
+        raise ValueError(_format_error(exc)) from exc
+
+
+@mcp.tool(
     name="translate_health",
     annotations=ToolAnnotations(
         title="Check Local Translation Server Health",
@@ -507,6 +568,7 @@ async def translate_server_start(params: ServerStartInput, ctx: Context) -> str:
     """
     state = _get_state(ctx)
     try:
+        await _select_model(state, params.model)
         health = await state.lifecycle.start(ignore_vram_conflict=params.ignore_vram_conflict)
         return _render_output(health, params.response_format, "Translation Server Started")
     except Exception as exc:
@@ -557,6 +619,7 @@ async def translate_text(params: TranslateTextInput, ctx: Context) -> str:
     """
     state = _get_state(ctx)
     try:
+        await _select_model(state, params.model)
         entries = _resolve_glossary_entries(params.glossary, params.glossary_path)
         result = await state.engine.translate_one(
             params.text,
@@ -597,6 +660,7 @@ async def translate_batch(params: TranslateBatchInput, ctx: Context) -> str:
     """
     state = _get_state(ctx)
     try:
+        await _select_model(state, params.model)
         entries = _resolve_glossary_entries(params.glossary, params.glossary_path)
         raw_items = [item.model_dump() for item in params.items]
         results = await state.engine.translate_batch(
@@ -652,6 +716,8 @@ async def translate_file(params: TranslateFileInput, ctx: Context) -> str:
     """
     state = _get_state(ctx)
     try:
+        if not params.dry_run:
+            await _select_model(state, params.model)
         entries = _resolve_glossary_entries(None, params.glossary_path)
         summary = await translate_structured_file(
             engine=state.engine,

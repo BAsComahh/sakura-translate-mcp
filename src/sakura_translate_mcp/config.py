@@ -11,7 +11,15 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, PositiveInt, field_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+    PrivateAttr,
+    field_validator,
+)
 
 CONFIG_NAME = "sakura-translate-mcp.toml"
 Port = Annotated[int, Field(ge=1, le=65535)]
@@ -106,6 +114,8 @@ class ServerConfig(BaseModel):
     model_config = ConfigDict(
         extra="forbid", validate_default=True, allow_inf_nan=False, hide_input_in_errors=True
     )
+    _profile_base: ServerConfig | None = PrivateAttr(default=None)
+
     config_file: Path | None = None
     llama_server_path: Path = Path("llama-server")
     model_path: Path = Path("models/sakura-14b-qwen3-v2.0beta1-q6k.gguf")
@@ -194,12 +204,13 @@ class ServerConfig(BaseModel):
 
     def with_model_profile(self, name: str) -> ServerConfig:
         """Return a copy of this config with the named `[models.<name>]` profile applied."""
-        if name not in self.models:
-            available = ", ".join(sorted(self.models)) or "(none configured)"
+        base = self._profile_base or self
+        if name not in base.models:
+            available = ", ".join(sorted(base.models)) or "(none configured)"
             raise ValueError(
                 f"Unknown model profile {name!r}. Available profiles: {available}."
             )
-        profile = self.models[name]
+        profile = base.models[name]
         updates: dict[str, Any] = {"active_model": name}
         for field_name in (
             "model_path",
@@ -224,14 +235,21 @@ class ServerConfig(BaseModel):
         # Switching between managed and external profiles must not leak the previous endpoint.
         if profile.external_base_url is not None:
             updates["external_base_url"] = profile.external_base_url
-            if profile.api_key_env:
-                updates["api_key"] = os.environ.get(profile.api_key_env)
+            # Top-level credentials belong only to the configured destination.
+            if profile.external_base_url != base.external_base_url:
+                updates["api_key"] = None
         elif profile.model_path is not None:
             updates["external_base_url"] = None
             updates["api_key"] = None
+        if profile.api_key_env and (
+            updates.get("external_base_url", base.external_base_url) is not None
+        ):
+            updates["api_key"] = os.environ.get(profile.api_key_env)
         if profile.model_path is not None and profile.model_alias is None:
             updates["model_alias"] = profile.model_path.stem
-        return self.model_copy(update=updates)
+        resolved = base.model_copy(update=updates)
+        resolved._profile_base = base
+        return resolved
 
     def available_models(self) -> list[dict[str, Any]]:
         """Describe all configured model profiles (or the single default config)."""

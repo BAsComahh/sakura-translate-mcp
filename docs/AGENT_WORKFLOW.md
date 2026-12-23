@@ -16,7 +16,7 @@ Read the existing glossary with `translate_glossary_get`. Use `translate_glossar
 
 ## 3. Check the backend
 
-Call `translate_health` and then `translate_server_start`, each with `{"params":{}}`. Check model ID and prompt profile. Review any busy ports or competing PIDs. Leave unrelated processes running. For external mode, the owner controls startup and shutdown.
+Call `translate_list_models` if multiple profiles are configured. Call `translate_health` and then `translate_server_start`, each with `{"params":{}}` for the active model, or specify `{"params":{"model":"sakura"}}` for start if that named profile exists. Check model ID, destination endpoint and prompt profile. Keep the selected model and settings unchanged when resuming. For a concrete example, see [DEMO.md](DEMO.md). Review any busy ports or competing PIDs. Leave unrelated processes running. For external mode, the owner controls startup and shutdown.
 
 ## 4. Preview the selection
 

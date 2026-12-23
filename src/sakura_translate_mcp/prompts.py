@@ -20,6 +20,24 @@ class PromptProfile(StrEnum):
     GENERIC = "generic"
 
 
+def validate_language_pair(
+    profile: PromptProfile, source_lang: str, target_lang: str
+) -> tuple[str, str]:
+    """Native Sakura prompts are Japanese to Simplified Chinese only."""
+    if profile == PromptProfile.GENERIC:
+        return source_lang, target_lang
+    source = source_lang.strip().lower().replace("_", "-")
+    target = target_lang.strip().lower().replace("_", "-")
+    if source not in {"ja", "ja-jp", "jpn"} or target not in {
+        "zh-cn", "zh-hans", "zh-hans-cn",
+    }:
+        raise ValueError(
+            "Sakura profiles support Japanese to Simplified Chinese only. "
+            "Use prompt_profile='generic' with a compatible model for other language pairs."
+        )
+    return "ja", "zh-CN"
+
+
 class ContextPair(BaseModel):
     """Previous (source, translated) dialogue pair for sliding-window context."""
 
@@ -49,6 +67,7 @@ def build_messages(
     - Exact official user prompt with or without `src->dst #info` glossary block
     """
     prof = profile if isinstance(profile, PromptProfile) else PromptProfile(profile)
+    validate_language_pair(prof, source_lang, target_lang)
     terms = glossary_subset or []
     history = context_pairs or []
 

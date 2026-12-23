@@ -2,7 +2,20 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [Agent workflow](docs/AGENT_WORKFLOW.md)
 
-Translate game dialogue, UI strings, documents and subtitles from an MCP client. Sakura specializes in Japanese to Simplified Chinese. Use the generic prompt for other language pairs.
+**Local-first batch translation for visual novels (Galgame), game localization and documents, from the AI agent you already use.**
+
+Let the agent handle the engineering. Let Sakura handle the translation.
+
+Because not every visual novel has an official translation, and not every text needs to be sent to the cloud. If you know, you know.
+
+SakuraLLM specializes in Japanese to Simplified Chinese. The generic prompt supports other languages through a compatible model. Use this server to translate extracted game dialogue, UI strings, localization files or subtitles; let your agent handle engine-specific extraction, editorial review and write-back.
+
+- **Local or external inference.** Native Sakura v1/v2 prompts and managed llama.cpp startup/idle shutdown; reuse an existing compatible endpoint if preferred.
+- **Preserve game syntax.** Deterministic placeholder checks, retries and flagged candidates for review. Structured files preserve non-translated fields; JSON/YAML are reserialized rather than byte-preserved.
+- **Resume long jobs.** SQLite cache and paginated job reports reduce repeated translation work when rerunning with matching settings.
+- **Keep the workflow yours.** Eleven stdio MCP tools for your existing agent, without a second translation GUI or agent.
+
+Use the [small reproducible example](docs/DEMO.md) to preview a synthetic game file, translate it, inspect flags and check its structure. This is a batch worker, not a live OCR translator or an automatic game-engine patcher.
 
 ```text
 Antigravity / Claude Code / Cursor
@@ -21,7 +34,7 @@ Antigravity / Claude Code / Cursor
 
 | Workflow | Where text goes | Controls and review | Automation |
 |---|---|---|---|
-| Sakura Translate MCP | Configured endpoint, local by default | Exact checks, retries, paginated job reports | Ten stdio tools and a resume cache |
+| Sakura Translate MCP | Configured endpoint, local by default | Exact checks, retries, paginated job reports | Eleven stdio tools and a resume cache |
 | Cloud translation API | Provider endpoint | Depends on provider and integration | Write an API client or use an integration |
 | Desktop translation GUI | Depends on selected engine | Usually reviewed in the editor | Depends on the application's export and scripting support |
 
@@ -129,6 +142,32 @@ Paste the JSON printed by `init` into the MCP configuration for Antigravity, Cla
 
 Relative paths in TOML resolve from its folder. Relative environment values and tool arguments use the process working directory. Use absolute file arguments in clients. Environment keys mirror uppercase settings, for example `SAKURA_TRANSLATE_MODEL_PATH`, `SAKURA_TRANSLATE_BASE_URL` and `SAKURA_TRANSLATE_DEFAULT_PROMPT_PROFILE`. Use JSON arrays for `EXTRA_ARGS` and `CONFLICT_CHECK_PORTS`. See the [complete example](sakura-translate-mcp.example.toml). `init --output custom.toml` chooses a different file. `--force` replaces it.
 
+### Optional · Named model profiles
+
+For a single model, the setup above is enough. For multiple backends, insert the root-level selector before any TOML table, then append named profiles to the same file:
+
+```toml
+# At the top of the file, before [backend]
+default_model = "sakura"
+
+# At the end of the file
+[models.sakura]
+model_path = "./models/sakura-14b-qwen3-v2.0beta1-q6k.gguf"
+model_alias = "Sakura-14B-Qwen3-v2.0beta1-Q6_K"
+default_prompt_profile = "sakura_v2"
+default_source_lang = "ja"
+default_target_lang = "zh-CN"
+
+[models.ollama]
+base_url = "http://127.0.0.1:11434/v1"
+model_alias = "qwen3:8b"
+default_prompt_profile = "generic"
+default_source_lang = "en"
+default_target_lang = "zh-CN"
+```
+
+The example assumes the named endpoints/models are installed separately. Run `translate_list_models` to inspect configuration, not to download models. Pass `model: "sakura"` or `model: "ollama"` inside `params` for `translate_server_start`, `translate_text`, `translate_batch` or `translate_file`. The selected profile stays active until switched again; omit `model` to use the active profile. A file dry run does not switch or start a model. In managed mode, switching can stop the server's own child; it does not promise simultaneous residency of multiple models. For a profile-specific external API key, use `api_key_env` to name the environment variable, not the secret itself.
+
 ## MCP tools
 
 Wrap arguments in `params`. Each tool supports `response_format` set to `json` (default) or `markdown`. Try `translate_text` with the following arguments.
@@ -139,6 +178,7 @@ Wrap arguments in `params`. Each tool supports `response_format` set to `json` (
 
 | Tool | Purpose and key arguments |
 |---|---|
+| `translate_list_models` | List configured profiles, current selection, default languages and backend mode. |
 | `translate_health` | Check readiness, model IDs, paths and potential conflicts. |
 | `translate_server_start` | Start the managed child or probe the external endpoint. |
 | `translate_server_stop` | Release the managed child and its GPU memory. |
@@ -164,4 +204,4 @@ On an RX 7900 XT with ROCm and Sakura 14B v2 Q6_K, the reference run measured **
 
 ## Privacy and license
 
-Use trusted clients and configuration. File tools run with the server user's permissions. The cache stores source text, translations and job paths locally. External endpoints receive prompts including matched terms and context. Keep the config, cache, logs and game assets private. The code is [MIT licensed](LICENSE). The linked Sakura model cards specify separate CC BY-NC-SA 4.0 terms. Weights are downloaded separately.
+Use trusted clients and configuration. File tools run with the server user's permissions. The cache stores source text, translations and job paths locally. External endpoints receive prompts including matched terms and context. A cloud-based host agent may also see the source text or tool responses depending on how it uses the tools; local inference is not a guarantee that the entire workflow stays on-device. Keep the config, cache, logs and game assets private. The code is [MIT licensed](LICENSE). The linked Sakura model cards specify separate CC BY-NC-SA 4.0 terms. Weights are downloaded separately.

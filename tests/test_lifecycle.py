@@ -3,6 +3,7 @@ import json
 import socket
 import subprocess
 import sys
+import threading
 from unittest.mock import AsyncMock, Mock
 
 import httpx
@@ -247,3 +248,31 @@ with HTTPServer(("127.0.0.1",int(sys.argv[1])),Handler) as server:
     assert child.poll() is not None
     assert not await asyncio.to_thread(manager.port_busy, port)
     (tmp_path / "llama-server.log").rename(tmp_path / "closed.log")
+
+
+async def test_cancelled_stop_waits_for_owned_child_cleanup(managed, monkeypatch):
+    manager, _ = managed
+    await manager.start()
+    original = manager._sync_cleanup
+    entered = threading.Event()
+    release = threading.Event()
+
+    def delayed_cleanup():
+        entered.set()
+        assert release.wait(timeout=3)
+        original()
+
+    monkeypatch.setattr(manager, "_sync_cleanup", delayed_cleanup)
+    stop_task = asyncio.create_task(manager.stop())
+    try:
+        assert await asyncio.to_thread(entered.wait, 2)
+        stop_task.cancel()
+        await asyncio.sleep(0)
+        assert not stop_task.done() and manager._lock.locked()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await stop_task
+        assert not manager.is_managed_running and not manager._lock.locked()
+    finally:
+        release.set()
+        await manager.shutdown()

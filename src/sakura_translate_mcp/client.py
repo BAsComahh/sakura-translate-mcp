@@ -19,7 +19,12 @@ from sakura_translate_mcp.glossary import (
     match_glossary_subset,
 )
 from sakura_translate_mcp.lifecycle import LlamaServerManager
-from sakura_translate_mcp.prompts import ContextPair, PromptProfile, build_messages
+from sakura_translate_mcp.prompts import (
+    ContextPair,
+    PromptProfile,
+    build_messages,
+    validate_language_pair,
+)
 from sakura_translate_mcp.protection import (
     PlaceholderProfile,
     QualityReport,
@@ -33,6 +38,14 @@ from sakura_translate_mcp.protection import (
 )
 
 logger = logging.getLogger("sakura_translate_mcp.client")
+
+
+class OutputLengthError(RuntimeError):
+    """Backend ended generation before a complete translation was produced."""
+
+
+_TRANSIENT_STATUS = {408, 429, 500, 502, 503, 504}
+_TRANSPORT_ATTEMPTS = 3
 
 
 @dataclass(slots=True)
@@ -121,8 +134,8 @@ class TranslationEngine:
 
     async def close(self) -> None:
         if self._http is not None and not self._http.is_closed:
-            await self._http.aclose()
-            self._http = None
+            http, self._http = self._http, None
+            await http.aclose()
 
     async def _call_chat_completion(
         self,
@@ -144,20 +157,32 @@ class TranslationEngine:
             "stream": False,
         }
         async with self.lifecycle.request_guard():
-            await self.lifecycle.ensure_running()
-            resp = await http.post(
-                f"{self.config.openai_base_url}/chat/completions",
-                json=payload,
-            )
-            resp.raise_for_status()
-            data = resp.json()
+            for attempt in range(_TRANSPORT_ATTEMPTS):
+                try:
+                    await self.lifecycle.ensure_running()
+                    resp = await http.post(
+                        f"{self.config.openai_base_url}/chat/completions",
+                        json=payload,
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                    break
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code not in _TRANSIENT_STATUS:
+                        raise
+                    if attempt + 1 == _TRANSPORT_ATTEMPTS:
+                        raise
+                except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+                    if attempt + 1 == _TRANSPORT_ATTEMPTS:
+                        raise
+                await asyncio.sleep(0.25 * (2 ** attempt))
         try:
             choice = data["choices"][0]
-            content = choice["message"]["content"]
             if choice.get("finish_reason") == "length":
-                raise RuntimeError(
+                raise OutputLengthError(
                     "Model reached its token limit. Split the input or reduce pack_size."
                 )
+            content = choice["message"]["content"]
             if isinstance(content, str):
                 return content
         except (KeyError, TypeError, IndexError):
@@ -195,6 +220,8 @@ class TranslationEngine:
         # Short-circuit empty / whitespace-only / pure-placeholder strings safely
         source_lang = source_lang or self.config.default_source_lang
         target_lang = target_lang or self.config.default_target_lang
+        prof = PromptProfile(prompt_profile or self.config.default_prompt_profile)
+        source_lang, target_lang = validate_language_pair(prof, source_lang, target_lang)
         if not needs_translation(text, placeholder_profile, custom_placeholder_patterns):
             return TranslationResult(
                 source=text,
@@ -206,7 +233,6 @@ class TranslationEngine:
                 elapsed_ms=0.0,
             )
 
-        prof = PromptProfile(prompt_profile or self.config.default_prompt_profile)
         matched = match_glossary_subset(text, glossary_entries or [])
         matched_dicts = [e.model_dump(exclude_none=True) for e in matched]
         glossary_sig = format_sakura_glossary(matched)
@@ -602,27 +628,37 @@ class TranslationEngine:
 
             packed_src = "\n".join(str(c["text"]) for c in chunk)
             ctx = list(rolling_context[-auto_context_window:]) if auto_context_window > 0 else None
-            packed_res = await self.translate_one(
-                packed_src,
-                glossary_entries=glossary,
-                context_pairs=ctx,
-                source_lang=source_lang,
-                target_lang=target_lang,
-                style_note=style_note,
-                placeholder_profile=placeholder_profile,
-                custom_placeholder_patterns=custom_placeholder_patterns,
-                prompt_profile=prompt_profile,
-                max_retries=0,  # fast try; fallback per-line if alignment/quality fails
-                use_cache=use_cache,
-                force_retranslate=force_retranslate,
-                check_line_count=True,
-                packed=True,
+            try:
+                packed_res = await self.translate_one(
+                    packed_src,
+                    glossary_entries=glossary,
+                    context_pairs=ctx,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                    style_note=style_note,
+                    placeholder_profile=placeholder_profile,
+                    custom_placeholder_patterns=custom_placeholder_patterns,
+                    prompt_profile=prompt_profile,
+                    max_retries=0,  # fast try; fallback per-line if alignment/quality fails
+                    use_cache=use_cache,
+                    force_retranslate=force_retranslate,
+                    check_line_count=True,
+                    packed=True,
+                )
+            except OutputLengthError:
+                # A long pack can still fit as individual items. Hard backend
+                # failures are intentionally not swallowed or retried per line.
+                packed_res = None
+
+            split_lines = packed_res.translated.split("\n") if packed_res is not None else []
+            pack_valid = (
+                packed_res is not None
+                and packed_res.status in {"ok", "repaired"}
+                and len(split_lines) == len(chunk)
             )
 
-            split_lines = packed_res.translated.split("\n")
-            pack_valid = packed_res.status in {"ok", "repaired"} and len(split_lines) == len(chunk)
-
             if pack_valid:
+                assert packed_res is not None
                 for c, line_dst in zip(chunk, split_lines, strict=True):
                     results.append(
                         {

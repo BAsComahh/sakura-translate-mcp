@@ -1,8 +1,10 @@
 import re
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
+from sakura_translate_mcp.client import OutputLengthError
 from sakura_translate_mcp.protection import (
     check_translation_quality,
     extract_placeholders,
@@ -144,3 +146,77 @@ async def test_cache_options(engine, monkeypatch):
 
 def test_short_repetition():
     assert not check_translation_quality("hi", "哈" * 16).ok
+
+
+async def test_packed_length_fallback_and_cache(engine, monkeypatch):
+    chat = AsyncMock(side_effect=[OutputLengthError("length"), "你好", "再见"])
+    monkeypatch.setattr(engine, "_call_chat_completion", chat)
+    items = [{"id": 1, "text": "hello"}, {"id": 2, "text": "bye"}]
+    results = await engine.translate_batch(items, mode="packed")
+    assert [r["translated"] for r in results] == ["你好", "再见"]
+    assert chat.await_count == 3
+    result = await engine.translate_one("hello")
+    assert result.translated == "你好" and result.from_cache
+    assert chat.await_count == 3
+
+
+@pytest.mark.parametrize(("statuses", "expected_calls", "raises"), [
+    ([503, 429, 200], 3, False),
+    ([503, 503, 503], 3, True),
+    ([401], 1, True),
+    ([400], 1, True),
+])
+async def test_transport_retry_bounded(engine, monkeypatch, statuses, expected_calls, raises):
+    requests = []
+
+    def handler(request):
+        status = statuses[len(requests)]
+        requests.append(request)
+        if status != 200:
+            return httpx.Response(status)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "你好"}}]})
+
+    engine._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr("sakura_translate_mcp.client.asyncio.sleep", AsyncMock())
+    if raises:
+        with pytest.raises(httpx.HTTPStatusError):
+            await engine.translate_one("hello")
+    else:
+        assert (await engine.translate_one("hello")).translated == "你好"
+    assert len(requests) == expected_calls
+
+
+async def test_transport_timeout_and_finish_length(engine, monkeypatch):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if len(requests) == 1:
+            raise httpx.ReadTimeout("test timeout", request=request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "partial"}, "finish_reason": "length"}]},
+        )
+
+    engine._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr("sakura_translate_mcp.client.asyncio.sleep", AsyncMock())
+    with pytest.raises(OutputLengthError):
+        await engine.translate_one("long")
+    assert len(requests) == 2
+
+
+async def test_native_language_validation_before_cache_and_model(engine, monkeypatch):
+    chat = AsyncMock(return_value="你好")
+    monkeypatch.setattr(engine, "_call_chat_completion", chat)
+    with pytest.raises(ValueError, match="generic"):
+        await engine.translate_one("hello", source_lang="en")
+    with pytest.raises(ValueError, match="generic"):
+        await engine.translate_one("…", target_lang="zh-TW")
+    chat.assert_not_called()
+    assert (await engine.translate_one("hello", source_lang="en", prompt_profile="generic")).status == "ok"
+    assert (await engine.translate_one("こんにちは", source_lang="ja_JP", target_lang="zh_Hans_CN")).status == "ok"
+    assert (await engine.translate_one("こんにちは", source_lang="jpn")).from_cache
+    chat.return_value = "カタカナ"
+    result = await engine.translate_one("おはよう", source_lang="jpn", max_retries=0)
+    assert result.status == "needs_review"
+    assert any("residual_japanese_kana" in issue for issue in result.quality.issues)

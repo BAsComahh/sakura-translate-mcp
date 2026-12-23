@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from sakura_translate_mcp import server as s
+from sakura_translate_mcp.config import ModelProfile, ServerConfig
 
 
 @pytest.fixture
@@ -121,3 +122,68 @@ async def test_stdio(tmp_path):
     assert results[1]["serverInfo"]["name"] == "sakura_translate_mcp"
     assert len(results[2]["tools"]) == 11
     assert json.loads(results[3]["content"][0]["text"])["translated"] == "?"
+
+
+@pytest.mark.parametrize("cancel_first", [False, True])
+async def test_model_jobs_stop_and_cancel_are_serialized(ctx, monkeypatch, cancel_first):
+    state = s._get_state(ctx)
+    engine = state.engine
+    cfg = ServerConfig(
+        base_url="http://base.example.test/v1",
+        models={
+            "a": ModelProfile(base_url="http://a.example.test/v1", model_alias="a"),
+            "b": ModelProfile(base_url="http://b.example.test/v1", model_alias="b"),
+        },
+    )
+    engine._base_config = engine.config = state.lifecycle.config = state.config = cfg
+    entered = 0
+    both_entered = asyncio.Event()
+    release = asyncio.Event()
+    stop_calls = []
+
+    async def fake_chat(messages, **kwargs):
+        nonlocal entered
+        if engine.config.model_alias == "a":
+            entered += 1
+            if entered == 2:
+                both_entered.set()
+            await release.wait()
+            assert engine.config.model_alias == "a"
+        else:
+            assert engine.config.model_alias == "b"
+        return "你好"
+
+    async def fake_stop():
+        stop_calls.append(engine.config.model_alias)
+        return {"stopped": True}
+
+    monkeypatch.setattr(engine, "_call_chat_completion", fake_chat)
+    monkeypatch.setattr(state.lifecycle, "stop", fake_stop)
+    async with asyncio.timeout(5):
+        first = asyncio.create_task(s.translate_batch(
+            s.TranslateBatchInput(
+                items=[{"id": 1, "text": "first"}, {"id": 2, "text": "second"}],
+                model="a",
+                concurrency=2,
+            ), ctx,
+        ))
+        await both_entered.wait()  # within-job batching is still concurrent
+        stop_task = asyncio.create_task(s.translate_server_stop(s.ServerStopInput(), ctx))
+        second = asyncio.create_task(s.translate_text(s.TranslateTextInput(text="third", model="b"), ctx))
+        await asyncio.sleep(0)
+        assert not stop_task.done() and not second.done()
+        assert engine.config.model_alias == "a"
+        if cancel_first:
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+        else:
+            release.set()
+            result = json.loads(await first)
+            assert result["ok_count"] == 2
+        await stop_task
+        assert stop_calls == ["a"]
+        result = json.loads(await second)
+        assert result["translated"] == "你好"
+        assert engine.config.model_alias == "b"
+        # Restore patched stop for fixture teardown is handled by monkeypatch.

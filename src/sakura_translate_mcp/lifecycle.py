@@ -436,7 +436,18 @@ class LlamaServerManager:
 
     async def _terminate_locked(self) -> None:
         if self._process is not None:
-            await asyncio.to_thread(self._sync_cleanup)
+            # Cancellation must not release the lock while the cleanup thread still
+            # owns the process; it could otherwise clear a newly started child.
+            cleanup = asyncio.create_task(asyncio.to_thread(self._sync_cleanup))
+            cancelled = False
+            while not cleanup.done():
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    cancelled = True
+            cleanup.result()
+            if cancelled:
+                raise asyncio.CancelledError
 
     def _sync_cleanup(self) -> None:
         proc = self._process

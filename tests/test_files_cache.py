@@ -151,3 +151,17 @@ async def test_context_survives_checkpoint(engine, tmp_path, monkeypatch):
         {"role": "user", "content": "first"},
         {"role": "assistant", "content": "one"},
     ]
+
+
+async def test_packed_hard_error_preserves_prior_validated_cache(engine, tmp_path, monkeypatch):
+    src = tmp_path / "in.txt"
+    out = tmp_path / "out.txt"
+    src.write_text("first\nsecond\nthird\nfourth")
+    chat = AsyncMock(side_effect=["one\ntwo", RuntimeError("fatal backend"), "three\nfour"])
+    monkeypatch.setattr(engine, "_call_chat_completion", chat)
+    with pytest.raises(RuntimeError, match="fatal backend"):
+        await run(engine, src, out, mode="packed", pack_size=2, checkpoint_size=2)
+    assert chat.await_count == 2 and not out.exists()
+    result = await run(engine, src, out, mode="packed", pack_size=2, checkpoint_size=2)
+    assert out.read_text() == "one\ntwo\nthree\nfour"
+    assert result["cached_items"] == 2 and chat.await_count == 3

@@ -177,3 +177,47 @@ default_source_lang = "en"
 
     with pytest.raises(ValueError, match="Unknown model profile"):
         c.with_model_profile("missing")
+
+
+def test_model_profile_endpoint_credentials_and_pristine_baseline(tmp_path, monkeypatch):
+    cfg_path = tmp_path / "models.toml"
+    cfg_path.write_text(
+        """
+default_model = "private"
+[backend]
+base_url = "http://base.example.test/v1"
+model_alias = "base"
+ctx_size = 4096
+[translation]
+default_prompt_profile = "generic"
+default_source_lang = "en"
+[models.private]
+base_url = "http://private.example.test/v1"
+api_key_env = "PRIVATE_TEST_KEY"
+ctx_size = 16384
+default_source_lang = "ja"
+[models.public]
+base_url = "http://public.example.test/v1"
+[models.same]
+base_url = "http://base.example.test/v1"
+[models.local]
+model_path = "./local.gguf"
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SAKURA_TRANSLATE_API_KEY", "base-test-key")
+    monkeypatch.setenv("PRIVATE_TEST_KEY", "private-test-key")
+    default = load_config(cfg_path)
+    assert default.active_model == "private"
+    assert default.headers == {"Authorization": "Bearer private-test-key"}
+    public = default.with_model_profile("public")
+    assert public.openai_base_url == "http://public.example.test/v1"
+    assert public.headers == {}
+    assert public.ctx_size == 4096 and public.default_source_lang == "en"
+    same = public.with_model_profile("same")
+    assert same.headers == {"Authorization": "Bearer base-test-key"}
+    assert public.with_model_profile("private").headers == default.headers
+    assert same.with_model_profile("local").headers == {}
+    listed = {m["name"]: m for m in default.available_models()}
+    assert listed["public"]["default_source_lang"] == "en"
+    assert listed["private"]["active"] and not listed["public"]["active"]

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -64,6 +65,7 @@ class AppState:
     lifecycle: LlamaServerManager
     store: TranslationStore
     engine: TranslationEngine
+    operation_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 @asynccontextmanager
@@ -159,8 +161,10 @@ def _render_output(payload: dict[str, Any], fmt: ResponseFormat, title: str) -> 
 
 async def _select_model(state: AppState, model: str | None) -> None:
     if model is not None:
-        await state.engine.select_model(model)
-        state.config = state.engine.config
+        try:
+            await state.engine.select_model(model)
+        finally:
+            state.config = state.engine.config
 
 
 class ListModelsInput(BaseModel):
@@ -568,9 +572,10 @@ async def translate_server_start(params: ServerStartInput, ctx: Context) -> str:
     """
     state = _get_state(ctx)
     try:
-        await _select_model(state, params.model)
-        health = await state.lifecycle.start(ignore_vram_conflict=params.ignore_vram_conflict)
-        return _render_output(health, params.response_format, "Translation Server Started")
+        async with state.operation_lock:
+            await _select_model(state, params.model)
+            health = await state.lifecycle.start(ignore_vram_conflict=params.ignore_vram_conflict)
+            return _render_output(health, params.response_format, "Translation Server Started")
     except Exception as exc:
         raise ValueError(_format_error(exc)) from exc
 
@@ -592,8 +597,9 @@ async def translate_server_stop(params: ServerStopInput, ctx: Context) -> str:
     """
     state = _get_state(ctx)
     try:
-        result = await state.lifecycle.stop()
-        return _render_output(result, params.response_format, "Translation Server Stopped")
+        async with state.operation_lock:
+            result = await state.lifecycle.stop()
+            return _render_output(result, params.response_format, "Translation Server Stopped")
     except Exception as exc:
         raise ValueError(_format_error(exc)) from exc
 
@@ -619,23 +625,24 @@ async def translate_text(params: TranslateTextInput, ctx: Context) -> str:
     """
     state = _get_state(ctx)
     try:
-        await _select_model(state, params.model)
-        entries = _resolve_glossary_entries(params.glossary, params.glossary_path)
-        result = await state.engine.translate_one(
-            params.text,
-            glossary_entries=entries,
-            context_pairs=params.context_pairs,
-            source_lang=params.source_lang,
-            target_lang=params.target_lang,
-            style_note=params.style_note,
-            placeholder_profile=params.placeholder_profile,
-            custom_placeholder_patterns=params.custom_placeholder_patterns,
-            prompt_profile=params.prompt_profile,
-            max_retries=params.max_retries,
-            use_cache=params.use_cache,
-            force_retranslate=params.force_retranslate,
-        )
-        return _render_output(result.to_dict(), params.response_format, "Translation Result")
+        async with state.operation_lock:
+            await _select_model(state, params.model)
+            entries = _resolve_glossary_entries(params.glossary, params.glossary_path)
+            result = await state.engine.translate_one(
+                params.text,
+                glossary_entries=entries,
+                context_pairs=params.context_pairs,
+                source_lang=params.source_lang,
+                target_lang=params.target_lang,
+                style_note=params.style_note,
+                placeholder_profile=params.placeholder_profile,
+                custom_placeholder_patterns=params.custom_placeholder_patterns,
+                prompt_profile=params.prompt_profile,
+                max_retries=params.max_retries,
+                use_cache=params.use_cache,
+                force_retranslate=params.force_retranslate,
+            )
+            return _render_output(result.to_dict(), params.response_format, "Translation Result")
     except Exception as exc:
         raise ValueError(_format_error(exc)) from exc
 
@@ -660,37 +667,38 @@ async def translate_batch(params: TranslateBatchInput, ctx: Context) -> str:
     """
     state = _get_state(ctx)
     try:
-        await _select_model(state, params.model)
-        entries = _resolve_glossary_entries(params.glossary, params.glossary_path)
-        raw_items = [item.model_dump() for item in params.items]
-        results = await state.engine.translate_batch(
-            raw_items,
-            glossary_entries=entries,
-            source_lang=params.source_lang,
-            target_lang=params.target_lang,
-            style_note=params.style_note,
-            placeholder_profile=params.placeholder_profile,
-            custom_placeholder_patterns=params.custom_placeholder_patterns,
-            prompt_profile=params.prompt_profile,
-            mode=params.mode.value,
-            pack_size=params.pack_size,
-            concurrency=params.concurrency,
-            auto_context_window=params.auto_context_window,
-            max_retries=params.max_retries,
-            use_cache=params.use_cache,
-            force_retranslate=params.force_retranslate,
-        )
-        flagged = [r for r in results if r["status"] != "ok"]
-        cached_count = sum(1 for r in results if r["from_cache"])
-        payload = {
-            "total": len(results),
-            "ok_count": len(results) - len(flagged),
-            "flagged_count": len(flagged),
-            "cached_count": cached_count,
-            "items": results,
-            "flagged_items": flagged,
-        }
-        return _render_output(payload, params.response_format, "Batch Translation Results")
+        async with state.operation_lock:
+            await _select_model(state, params.model)
+            entries = _resolve_glossary_entries(params.glossary, params.glossary_path)
+            raw_items = [item.model_dump() for item in params.items]
+            results = await state.engine.translate_batch(
+                raw_items,
+                glossary_entries=entries,
+                source_lang=params.source_lang,
+                target_lang=params.target_lang,
+                style_note=params.style_note,
+                placeholder_profile=params.placeholder_profile,
+                custom_placeholder_patterns=params.custom_placeholder_patterns,
+                prompt_profile=params.prompt_profile,
+                mode=params.mode.value,
+                pack_size=params.pack_size,
+                concurrency=params.concurrency,
+                auto_context_window=params.auto_context_window,
+                max_retries=params.max_retries,
+                use_cache=params.use_cache,
+                force_retranslate=params.force_retranslate,
+            )
+            flagged = [r for r in results if r["status"] != "ok"]
+            cached_count = sum(1 for r in results if r["from_cache"])
+            payload = {
+                "total": len(results),
+                "ok_count": len(results) - len(flagged),
+                "flagged_count": len(flagged),
+                "cached_count": cached_count,
+                "items": results,
+                "flagged_items": flagged,
+            }
+            return _render_output(payload, params.response_format, "Batch Translation Results")
     except Exception as exc:
         raise ValueError(_format_error(exc)) from exc
 
@@ -716,36 +724,37 @@ async def translate_file(params: TranslateFileInput, ctx: Context) -> str:
     """
     state = _get_state(ctx)
     try:
-        if not params.dry_run:
-            await _select_model(state, params.model)
-        entries = _resolve_glossary_entries(None, params.glossary_path)
-        summary = await translate_structured_file(
-            engine=state.engine,
-            store=state.store,
-            input_path=Path(params.input_path),
-            output_path=Path(params.output_path) if params.output_path else None,
-            overwrite=params.overwrite,
-            source_column=params.source_column,
-            target_column=params.target_column,
-            json_keys=params.json_keys,
-            exclude_keys=params.exclude_keys,
-            glossary_entries=entries,
-            source_lang=params.source_lang,
-            target_lang=params.target_lang,
-            style_note=params.style_note,
-            placeholder_profile=params.placeholder_profile,
-            custom_placeholder_patterns=params.custom_placeholder_patterns,
-            prompt_profile=params.prompt_profile,
-            mode=params.mode.value,
-            pack_size=params.pack_size,
-            concurrency=params.concurrency,
-            auto_context_window=params.auto_context_window,
-            max_retries=params.max_retries,
-            force_retranslate=params.force_retranslate,
-            dry_run=params.dry_run,
-            job_id=params.job_id,
-        )
-        return _render_output(summary, params.response_format, "File Translation Summary")
+        async with state.operation_lock:
+            if not params.dry_run:
+                await _select_model(state, params.model)
+            entries = _resolve_glossary_entries(None, params.glossary_path)
+            summary = await translate_structured_file(
+                engine=state.engine,
+                store=state.store,
+                input_path=Path(params.input_path),
+                output_path=Path(params.output_path) if params.output_path else None,
+                overwrite=params.overwrite,
+                source_column=params.source_column,
+                target_column=params.target_column,
+                json_keys=params.json_keys,
+                exclude_keys=params.exclude_keys,
+                glossary_entries=entries,
+                source_lang=params.source_lang,
+                target_lang=params.target_lang,
+                style_note=params.style_note,
+                placeholder_profile=params.placeholder_profile,
+                custom_placeholder_patterns=params.custom_placeholder_patterns,
+                prompt_profile=params.prompt_profile,
+                mode=params.mode.value,
+                pack_size=params.pack_size,
+                concurrency=params.concurrency,
+                auto_context_window=params.auto_context_window,
+                max_retries=params.max_retries,
+                force_retranslate=params.force_retranslate,
+                dry_run=params.dry_run,
+                job_id=params.job_id,
+            )
+            return _render_output(summary, params.response_format, "File Translation Summary")
     except Exception as exc:
         raise ValueError(_format_error(exc)) from exc
 

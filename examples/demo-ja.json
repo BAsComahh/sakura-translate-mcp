@@ -1,0 +1,31 @@
+{
+  "scene": "morning_station",
+  "version": 1,
+  "dialogue": [
+    {
+      "id": "line_001",
+      "text": "\\N[1]、おはよう！\\C[2]青空\\C[0]がきれいだね。",
+      "voice": "001.ogg"
+    },
+    {
+      "id": "line_002",
+      "text": "{player_name}さん、切符は%d枚です。\\n忘れないでね。",
+      "voice": "002.ogg"
+    },
+    {
+      "id": "line_003",
+      "text": "<b>桜駅</b>で待っているよ。",
+      "voice": "003.ogg"
+    },
+    {
+      "id": "line_004",
+      "text": "気をつけてね。",
+      "voice": "004.ogg"
+    },
+    {
+      "id": "line_005",
+      "text": "気をつけてね。",
+      "voice": "005.ogg"
+    }
+  ]
+}

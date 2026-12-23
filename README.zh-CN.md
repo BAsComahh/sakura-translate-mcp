@@ -2,7 +2,20 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [Agent workflow](docs/AGENT_WORKFLOW.md)
 
-在 MCP 客户端中翻译游戏对话、界面文本、文档和字幕。Sakura 擅长日译简中，其他语言组合请使用通用提示词。
+**面向 Galgame / 视觉小说、游戏汉化与文档本地化的本地优先批量翻译 MCP，直接接入你已有的 AI Agent。**
+
+让 Agent 负责工程，让 Sakura 负责翻译。
+
+并不是每部视觉小说都有官方译本，也不是每段文本都需要发送到云端。懂的都懂。
+
+SakuraLLM 擅长日译简中；其他语言组合可通过兼容模型使用通用提示词。直接翻译已提取的游戏对话、界面文本、本地化资源或字幕，具体引擎的文本提取、润色和回写仍由 Agent 或配套工具负责。
+
+- **本地或外部推理：** 支持原生 Sakura v1/v2 提示词，按需启动和空闲关闭托管 llama.cpp；也可接入已有兼容端点。
+- **保护游戏语法：** 确定性占位符校验、重试与候选译文复核。结构化文件保留未选中的字段，JSON/YAML 会重新序列化，并非逐字节保留。
+- **长任务断点续译：** SQLite 缓存与分页任务报告，相同设置下重跑可减少重复翻译。
+- **复用现有工作流：** 十一个 stdio MCP 工具，接入既有 Agent，不需要另开一套翻译 GUI 或 Agent。
+
+[小型可复现示例](docs/DEMO.md)展示如何预览自制测试文件、翻译、检查标记以及校验数据结构。这里专注批量翻译，不做实时 OCR，也不承诺自动适配任意游戏引擎生成补丁。
 
 ```text
 Antigravity / Claude Code / Cursor
@@ -21,7 +34,7 @@ Antigravity / Claude Code / Cursor
 
 | 工作方式 | 文本去向 | 控制符与校对 | 自动化 |
 |---|---|---|---|
-| Sakura Translate MCP | 默认在本机，可指定端点 | 精确校验、重试、分页任务报告 | 十个 stdio 工具与断点缓存 |
+| Sakura Translate MCP | 默认在本机，可指定端点 | 精确校验、重试、分页任务报告 | 十一个 stdio 工具与断点缓存 |
 | 云翻译 API | 服务商端点 | 取决于服务商与集成方式 | 编写 API 客户端或使用现有集成 |
 | 桌面翻译软件 | 取决于所选引擎 | 通常在编辑器内校对 | 取决于导出与脚本支持 |
 
@@ -129,6 +142,32 @@ log_dir = "./logs"
 
 TOML 中的相对路径以配置目录为基准。环境变量和工具参数中的相对路径以进程工作目录为基准。客户端建议使用绝对路径。环境变量使用大写配置项，例如 `SAKURA_TRANSLATE_MODEL_PATH`、`SAKURA_TRANSLATE_BASE_URL`、`SAKURA_TRANSLATE_DEFAULT_PROMPT_PROFILE`。`EXTRA_ARGS` 和 `CONFLICT_CHECK_PORTS` 可用 JSON 数组。参见[完整配置示例](sakura-translate-mcp.example.toml)。`init --output custom.toml` 可指定其他文件，`--force` 会覆盖该文件。
 
+### 可选 · 多模型配置
+
+只用一个模型时，前面的配置即可。若希望切换多个后端，在 TOML 任意表之前添加根级默认模型选择，然后在同一个配置文件末尾追加命名配置：
+
+```toml
+# 放在文件开头，[backend] 之前
+default_model = "sakura"
+
+# 追加到文件末尾
+[models.sakura]
+model_path = "./models/sakura-14b-qwen3-v2.0beta1-q6k.gguf"
+model_alias = "Sakura-14B-Qwen3-v2.0beta1-Q6_K"
+default_prompt_profile = "sakura_v2"
+default_source_lang = "ja"
+default_target_lang = "zh-CN"
+
+[models.ollama]
+base_url = "http://127.0.0.1:11434/v1"
+model_alias = "qwen3:8b"
+default_prompt_profile = "generic"
+default_source_lang = "en"
+default_target_lang = "zh-CN"
+```
+
+示例假设相关模型和端点已独立准备好。调用 `translate_list_models` 查看配置（不会下载模型）。在 `translate_server_start`、`translate_text`、`translate_batch` 或 `translate_file` 的 `params` 中传入 `model: "sakura"` 或 `model: "ollama"` 即可选择配置。选中的模型会持续生效，直到下次切换；不传 `model` 时使用当前配置。文件预览不会切换或启动模型。切换托管模型时可能关闭本服务自己的子进程，不保证多个模型同时驻留显存。外部端点若需单独的 API Key，请用 `api_key_env` 指定环境变量名，不要在 TOML 中写入密钥。
+
 ## MCP 工具
 
 参数放在 `params` 中。所有工具均支持 `response_format`，可选 `json`（默认）或 `markdown`。可用以下参数调用 `translate_text`。
@@ -139,6 +178,7 @@ TOML 中的相对路径以配置目录为基准。环境变量和工具参数中
 
 | 工具 | 用途和主要参数 |
 |---|---|
+| `translate_list_models` | 查看命名模型、当前选择、默认语言组合与后端模式。 |
 | `translate_health` | 查询就绪状态、模型 ID、路径和潜在冲突。 |
 | `translate_server_start` | 启动托管子进程或探测外部端点。 |
 | `translate_server_stop` | 停止托管子进程并释放显存。 |
@@ -164,4 +204,4 @@ TOML 中的相对路径以配置目录为基准。环境变量和工具参数中
 
 ## 隐私与许可
 
-仅使用可信客户端和配置。文件工具继承运行服务的用户权限。缓存会在本地保存原文、译文和任务路径。外部端点会收到含命中术语及上下文的提示词。请妥善保管配置、缓存、日志和游戏资源。代码使用 [MIT 许可](LICENSE)。上文链接的 Sakura 模型卡另列 CC BY-NC-SA 4.0 许可，权重需单独下载。
+仅使用可信客户端和配置。文件工具继承运行服务的用户权限。缓存会在本地保存原文、译文和任务路径。外部端点会收到含命中术语及上下文的提示词。云端宿主 Agent 也可能根据工具使用方式看到原文或工具返回；本地推理并不意味着整个工作流都不会离开设备。请妥善保管配置、缓存、日志和游戏资源。代码使用 [MIT 许可](LICENSE)。上文链接的 Sakura 模型卡另列 CC BY-NC-SA 4.0 许可，权重需单独下载。

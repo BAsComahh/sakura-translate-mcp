@@ -265,21 +265,54 @@ class TranslationEngine:
             ),
         )
 
+        allowed_target_terms = [e.dst for e in matched]
+
+        def validate_output(candidate: str, *, had_thinking: bool = False) -> QualityReport:
+            report = check_translation_quality(
+                text,
+                candidate,
+                profile=placeholder_profile,
+                custom_patterns=custom_placeholder_patterns,
+                source_lang=source_lang,
+                allowed_target_terms=allowed_target_terms,
+                target_lang=target_lang,
+                check_line_count=check_line_count,
+                had_thinking=had_thinking,
+            )
+
+            # Validate each position before accepting an aligned pack.
+            if packed and report.ok:
+                for src, dst in zip(text.split("\n"), candidate.split("\n"), strict=True):
+                    line_report = check_translation_quality(
+                        src,
+                        dst,
+                        profile=placeholder_profile,
+                        custom_patterns=custom_placeholder_patterns,
+                        source_lang=source_lang,
+                        target_lang=target_lang,
+                        allowed_target_terms=[e.dst for e in match_glossary_subset(src, matched)],
+                    )
+                    if not line_report.ok:
+                        report = line_report
+                        break
+            return report
+
         if use_cache and not force_retranslate:
             cached = self.store.get_translation(cache_key)
             if cached is not None and cached.status in {"ok", "repaired"}:
-                return TranslationResult(
-                    source=text,
-                    translated=cached.translated_text,
-                    status=cached.status,
-                    attempts=0,
-                    from_cache=True,
-                    matched_glossary=matched_dicts,
-                    quality=QualityReport(ok=len(cached.issues) == 0, issues=cached.issues),
-                    elapsed_ms=(time.perf_counter() - t0) * 1000.0,
-                )
+                cached_report = validate_output(cached.translated_text)
+                if cached_report.ok:
+                    return TranslationResult(
+                        source=text,
+                        translated=cached.translated_text,
+                        status=cached.status,
+                        attempts=0,
+                        from_cache=True,
+                        matched_glossary=matched_dicts,
+                        quality=cached_report,
+                        elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                    )
 
-        allowed_target_terms = [e.dst for e in matched]
         has_placeholders = bool(
             extract_placeholders(text, placeholder_profile, custom_placeholder_patterns)
         )
@@ -347,34 +380,7 @@ class TranslationEngine:
                         "Missing sentinels on attempt %d: %s", total_attempts, missing_sentinels
                     )
 
-            report = check_translation_quality(
-                text,
-                cleaned,
-                profile=placeholder_profile,
-                custom_patterns=custom_placeholder_patterns,
-                source_lang=source_lang,
-                allowed_target_terms=allowed_target_terms,
-                target_lang=target_lang,
-                check_line_count=check_line_count,
-                had_thinking=had_thinking,
-            )
-
-            # A pack may pass whole-text validation even when a control moved between lines.
-            # Validate before caching, so an invalid pack cannot poison a later multiline request.
-            if packed and report.ok:
-                for src, dst in zip(text.split("\n"), cleaned.split("\n"), strict=True):
-                    line_report = check_translation_quality(
-                        src,
-                        dst,
-                        profile=placeholder_profile,
-                        custom_patterns=custom_placeholder_patterns,
-                        source_lang=source_lang,
-                        target_lang=target_lang,
-                        allowed_target_terms=[e.dst for e in match_glossary_subset(src, matched)],
-                    )
-                    if not line_report.ok:
-                        report = line_report
-                        break
+            report = validate_output(cleaned, had_thinking=had_thinking)
             if missing_sentinels:
                 report.issues.append("missing_sentinels")
                 report.ok = False

@@ -125,6 +125,95 @@ async def test_pack_success(engine, monkeypatch):
     chat.assert_awaited_once()
 
 
+@pytest.mark.parametrize("source_lang", ["en", "en-US", "en_GB"])
+def test_unchanged_english_validation(source_lang):
+    english = "%s Press the button to open the quest book."
+    quality = check_translation_quality(
+        english, f" {english} ", source_lang=source_lang, target_lang="zh-CN"
+    )
+    assert not quality.ok and "unchanged_english" in quality.issues
+
+    assert check_translation_quality(
+        english, english, source_lang=source_lang, target_lang="en-GB"
+    ).ok
+    assert check_translation_quality(
+        "Minecraft",
+        "Minecraft",
+        source_lang=source_lang,
+        target_lang="zh-CN",
+        allowed_target_terms=["Minecraft"],
+    ).ok
+
+
+@pytest.mark.parametrize("text,target_lang", [
+    ("Minecraft", "zh-CN"),
+    ("FPS", "zh-CN"),
+    ("USB-C", "zh-CN"),
+    ("Microsoft Visual Studio", "zh-CN"),
+    ("The Lord of the Rings", "zh-CN"),
+    ("OK", "fr"),
+    ("Open the quest book.", "en-GB"),
+    ("Open the quest book.", "fr"),
+])
+def test_unchanged_english_keeps_possible_intentional_text(text, target_lang):
+    assert check_translation_quality(text, text, source_lang="en", target_lang=target_lang).ok
+
+
+@pytest.mark.parametrize("text,target_lang", [
+    ("Open the quest book", "zh-CN"),
+    ("Welcome to your island!", "zh-Hans"),
+    ("Press the button now.", "zh-TW"),
+])
+def test_unchanged_english_flags_clear_prose(text, target_lang):
+    result = check_translation_quality(text, text, source_lang="en", target_lang=target_lang)
+    assert not result.ok and "unchanged_english" in result.issues
+
+
+async def test_unchanged_english_is_not_cached(engine, monkeypatch):
+    source = "Welcome to your island!"
+    chat = AsyncMock(side_effect=[source, "欢迎来到你的岛屿！"])
+    monkeypatch.setattr(engine, "_call_chat_completion", chat)
+    monkeypatch.setattr(engine.store, "make_cache_key", lambda **kwargs: "english")
+    options = {"source_lang": "en", "target_lang": "zh-CN", "prompt_profile": "generic", "max_retries": 0}
+
+    rejected = await engine.translate_one(source, **options)
+    assert rejected.status == "needs_review"
+    assert "unchanged_english" in rejected.quality.issues
+    assert engine.store.get_translation("english") is None
+
+    updated = await engine.translate_one(source, **options)
+    assert updated.status == "ok" and not updated.from_cache
+    assert (await engine.translate_one(source, **options)).from_cache
+    assert chat.await_count == 2
+
+
+async def test_packed_cache_ignores_an_unchanged_english_line(engine, monkeypatch):
+    source = "Welcome to your island!"
+    other_source = "Open the quest book."
+    joined_source = f"{source}\n{other_source}"
+    copied_pack = f"{source}\n打开任务书。"
+    corrected_pack = "欢迎来到你的岛屿！\n打开任务书。"
+    chat = AsyncMock(return_value=corrected_pack)
+    monkeypatch.setattr(engine, "_call_chat_completion", chat)
+    monkeypatch.setattr(engine.store, "make_cache_key", lambda **kwargs: "legacy-pack")
+    engine.store.put_translation(
+        cache_key="legacy-pack",
+        source_text=joined_source,
+        translated_text=copied_pack,
+        status="ok",
+        issues=[],
+        model_alias=engine.config.model_alias,
+    )
+    items = [{"id": 1, "text": source}, {"id": 2, "text": other_source}]
+    options = {"mode": "packed", "source_lang": "en", "target_lang": "zh-CN", "prompt_profile": "generic"}
+
+    results = await engine.translate_batch(items, **options)
+    assert [r["translated"] for r in results] == corrected_pack.splitlines()
+    assert not any(r["from_cache"] for r in results)
+    assert all(r["from_cache"] for r in await engine.translate_batch(items, **options))
+    chat.assert_awaited_once()
+
+
 async def test_cache_options(engine, monkeypatch):
     from sakura_translate_mcp.prompts import ContextPair
 

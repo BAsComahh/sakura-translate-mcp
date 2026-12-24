@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from enum import StrEnum
+from unicodedata import name
 from xml.sax.saxutils import unescape
 
 
@@ -267,6 +268,28 @@ def check_translation_quality(
     )
     if src_core.strip() and not dst_core.strip():
         issues.append("empty_translation")
+
+    # Only flag clear English prose copied into Chinese. Short labels,
+    # acronyms and names may legitimately stay unchanged.
+    source_language = source_lang.strip().lower().replace("_", "-").split("-", 1)[0]
+    target_language = target_lang.strip().lower().replace("_", "-").split("-", 1)[0]
+    if (
+        source_language in {"en", "english"}
+        and target_language in {"zh", "chinese"}
+        and src_core.split() == dst_core.split()
+    ):
+        untranslated = _strip_for_text_metrics(source, profile, custom_patterns, allowed_target_terms)
+        letters = [ch for ch in untranslated if ch.isalpha()]
+        words = re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?", untranslated)
+        # Require a grammatical cue and sentence punctuation or several lowercase words.
+        cues = {"a", "an", "the", "you", "your", "is", "are", "to", "and", "of", "in", "for", "with", "please", "this", "that", "not", "can", "will"}
+        looks_like_prose = (
+            len(words) >= 3
+            and any(word.lower() in cues for word in words)
+            and (untranslated.rstrip().endswith((".", "!", "?")) or sum(word.islower() for word in words) >= 3)
+        )
+        if looks_like_prose and letters and all(name(ch, "").startswith("LATIN ") for ch in letters):
+            issues.append("unchanged_english")
 
     # 3. Line count check (when preserving multiline layout)
     if check_line_count and source.count("\n") != translated.count("\n"):
